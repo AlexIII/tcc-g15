@@ -4,6 +4,7 @@ from typing import Callable, Literal, Optional, Tuple, List
 from PySide6 import QtCore, QtGui, QtWidgets
 from windows_toasts import WindowsToaster, Toast, ToastDuration, ToastDisplayImage
 from Backend.AWCCThermal import AWCCThermal, NoAWCCWMIClass, CannotInstAWCCWMI
+from Backend.NvmlGpuTemp import NvmlGpuTemp
 from GUI.QRadioButtonSet import QRadioButtonSet
 from GUI.AppColors import Colors
 from GUI.ThermalUnitWidget import ThermalUnitWidget
@@ -114,6 +115,7 @@ class TCC_GUI(QtWidgets.QWidget):
     _failsafeTrippedPrevModeStr: Optional[str] = None   # Mode (Custom, Balanced) before fail-safe tripped, as a string
     _failsafeOn = True
     _prevSavedSettingsValues: list = []
+    _gpuTempNVML: Optional[NvmlGpuTemp] = None
 
     _gModeKeySignal = QtCore.Signal()
     _gModeKeyPrevModeStr: Optional[str] = None
@@ -128,6 +130,10 @@ class TCC_GUI(QtWidgets.QWidget):
 
         self.settings = QtCore.QSettings(self.APP_URL, "AWCC")
         print(f'Settings location: {self.settings.fileName()}')
+
+        # GPU die temperature: NVML (nvidia driver) when available, AWCC WMI otherwise
+        self._gpuTempNVML = NvmlGpuTemp()
+        print(f'GPU temp source: ' + (f'NVML ({self._gpuTempNVML.gpuName})' if self._gpuTempNVML.available else 'AWCC WMI'))
 
         # Set main window props
         self.setFixedSize(600, 0)
@@ -317,7 +323,9 @@ class TCC_GUI(QtWidgets.QWidget):
 
         def updateAppState():
             # Get temps and RPMs
-            gpuTemp = self._awcc.getFanRelatedTemp(self._awcc.GPUFanIdx)
+            gpuTemp = self._gpuTempNVML.getTemp()
+            if gpuTemp is None:
+                gpuTemp = self._awcc.getFanRelatedTemp(self._awcc.GPUFanIdx)
             gpuRPM = self._awcc.getFanRPM(self._awcc.GPUFanIdx)
             cpuTemp = self._awcc.getFanRelatedTemp(self._awcc.CPUFanIdx)
             cpuRPM = self._awcc.getFanRPM(self._awcc.CPUFanIdx)
@@ -422,6 +430,8 @@ class TCC_GUI(QtWidgets.QWidget):
             self.gModeHotKey.wait()
         if self.gModeHotKey is not None:
             self._updateGaugesTask.stop()
+        if self._gpuTempNVML is not None:
+            self._gpuTempNVML.close()
         print('Cleanup: done')
 
     def _onGModeHotKeyPressed(self):
